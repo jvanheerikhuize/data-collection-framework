@@ -1,0 +1,54 @@
+variables:
+  organization: "your-organization-name"
+  project: "your-project-name"
+  releaseDefinitionId: 123
+  stageDefinitionId: 456
+  timePeriodDays: 30
+
+collector:
+  steps:
+    - id: getDeployments
+      request:
+        method: GET
+        url: 'https://vsrm.dev.azure.com/{{variables.organization}}/{{variables.project}}/_apis/release/deployments'
+        headers:
+          Authorization: 'Basic {{_env.AZDO_PAT_B64}}'
+        params:
+          api-version: '6.0'
+          definitionId: '{{variables.releaseDefinitionId}}'
+          definitionEnvironmentId: '{{variables.stageDefinitionId}}'
+          deploymentStatus: 'succeeded'
+          minCompletedTime: '{{_meta.minCompletedTime}}'
+
+useCase:
+  name: "Calculate DORA Deployment Frequency"
+  requiredData: ['getDeployments.value', 'getDeployments.count']
+  logic: !<tag:yaml.org,2002:js/function> |
+    function(data) {
+      const days = {{variables.timePeriodDays}};
+      const deploymentCount = data.getDeployments.count;
+      const frequency = deploymentCount > 0 ? deploymentCount / days : 0;
+      let level;
+      if (frequency > 1) { level = 'Elite'; } 
+      else if (frequency > (1/7)) { level = 'High'; } 
+      else if (frequency > (1/30)) { level = 'Medium'; } 
+      else { level = 'Low'; }
+      return {
+        metrics: {
+          totalDeployments: deploymentCount,
+          timePeriodDays: days,
+          deploymentsPerDay: parseFloat(frequency.toFixed(3)),
+          deploymentsPerWeek: parseFloat((frequency * 7).toFixed(3))
+        },
+        dora: { level: level }
+      };
+    }
+
+output:
+  format: 'csv'
+  template:
+    headers: [Metric, Value]
+    rows:
+      - ["Total Deployments", "{{metrics.totalDeployments}}"]
+      - ["Deployments per Day", "{{metrics.deploymentsPerDay}}"]
+      - ["Deployments per Week", "{{metrics.deploymentsPerWeek}}"]
